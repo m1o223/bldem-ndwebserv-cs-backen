@@ -6,27 +6,27 @@ export const CARE_BILLING_INTERVALS = ["monthly", "yearly"];
 export const CARE_PLANS = [
   {
     planId: "care-basic",
-    name: "Care Basic",
-    monthlyAmountOre: 25000,
-    yearlyAmountOre: 250000,
+    name: "BlueMind Essential",
+    monthlyAmountOre: 49000,
+    yearlyAmountOre: 490000,
     currency: "SEK",
-    features: ["Website monitoring", "Backups", "Technical checks", "Standard support"],
+    features: ["Website uptime monitoring and alerts.", "Scheduled backups and backups before significant changes.", "Routine technical maintenance and monthly link and contact-form checks.", "Up to 60 minutes of website updates per month.", "Email support."],
   },
   {
     planId: "care-plus",
-    name: "Care Plus",
-    monthlyAmountOre: 50000,
-    yearlyAmountOre: 500000,
+    name: "BlueMind Plus",
+    monthlyAmountOre: 99000,
+    yearlyAmountOre: 990000,
     currency: "SEK",
-    features: ["Everything in Care Basic", "Up to 30 minutes of small website changes per month", "Priority support", "Performance check"],
+    features: ["Everything in Essential.", "Up to 100 minutes of website updates per month in total.", "Monthly performance and mobile-layout review.", "Higher priority for routine update requests.", "Monthly summary of completed work."],
   },
   {
     planId: "care-pro",
-    name: "Care Pro",
-    monthlyAmountOre: 80000,
-    yearlyAmountOre: 800000,
+    name: "BlueMind Pro",
+    monthlyAmountOre: 149000,
+    yearlyAmountOre: 1490000,
     currency: "SEK",
-    features: ["Everything in Care Plus", "Up to 60 minutes of small website changes per month", "Priority support", "Performance checks", "Monthly website check", "Monthly care summary"],
+    features: ["Everything in Plus.", "Up to 150 minutes of website updates per month in total.", "Highest priority for routine update requests.", "Monthly improvement recommendations and planning.", "Monthly summary of completed work."],
   },
 ];
 
@@ -100,6 +100,23 @@ export function getCareStripePriceId(planId, billingInterval, { testMode = false
   const priceId = STRIPE_CARE_PRICE_IDS[key]?.[interval];
   if (!priceId) throw Object.assign(new Error("BlueMind Care plan is not configured for Stripe Checkout."), { statusCode: 400 });
   return priceId;
+}
+
+export async function assertCareStripePriceMatches({ stripe, priceId, plan, billingInterval, testMode = false }) {
+  if (testMode) return;
+  const configuredPrice = await stripe.prices.retrieve(priceId);
+  const expectedAmountOre = billingInterval === "yearly" ? plan.yearlyAmountOre : plan.monthlyAmountOre;
+  const recurringInterval = configuredPrice.recurring?.interval;
+  const expectedInterval = billingInterval === "yearly" ? "year" : "month";
+  if (
+    configuredPrice.active !== true
+    || configuredPrice.currency?.toLowerCase() !== plan.currency.toLowerCase()
+    || configuredPrice.unit_amount !== expectedAmountOre
+    || recurringInterval !== expectedInterval
+    || configuredPrice.recurring?.interval_count !== 1
+  ) {
+    throw Object.assign(new Error("BlueMind Care Stripe price configuration does not match the published plan. Checkout is disabled until the matching price is configured."), { statusCode: 503 });
+  }
 }
 
 export function formatSekFromOre(value) {

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { ObjectId } from "mongodb";
 import {
   calculateCarePrice,
+  assertCareStripePriceMatches,
   formatSekFromOre,
   getCarePlan,
   getCareStripePriceId,
@@ -92,6 +93,7 @@ export async function createCareStripeCheckoutSession({ env, db, body }) {
   const stripe = getStripe(env);
   const careCheckoutId = randomUUID();
   const priceId = getCareStripePriceId(draft.plan.planId, draft.billingInterval, { testMode: draft.testMode });
+  await assertCareStripePriceMatches({ stripe, priceId, plan: draft.plan, billingInterval: draft.billingInterval, testMode: draft.testMode });
   const frontendBase = getFrontendBaseUrl(env);
   const now = new Date();
   const doc = {

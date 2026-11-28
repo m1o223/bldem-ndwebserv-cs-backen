@@ -8,6 +8,7 @@ import {
 } from "../src/pricing.js";
 import {
   calculateCarePrice,
+  assertCareStripePriceMatches,
   getCareStripePriceId,
   listCarePlans,
 } from "../src/carePricing.js";
@@ -214,9 +215,9 @@ test("BlueMind Care pricing uses monthly billing and upfront annual billing", ()
   assert.equal(plans.length, 3);
 
   const expected = [
-    ["care-basic", 25000, 250000],
-    ["care-plus", 50000, 500000],
-    ["care-pro", 80000, 800000],
+    ["care-basic", 49000, 490000],
+    ["care-plus", 99000, 990000],
+    ["care-pro", 149000, 1490000],
   ];
   for (const [planId, monthlyOre, yearlyOre] of expected) {
     const monthly = calculateCarePrice(planId, "monthly");
@@ -230,6 +231,18 @@ test("BlueMind Care pricing uses monthly billing and upfront annual billing", ()
     assert.match(getCareStripePriceId(planId, "monthly"), /^price_/);
     assert.match(getCareStripePriceId(planId, "yearly"), /^price_/);
   }
+});
+
+test("BlueMind Care blocks a Stripe price that does not match the published plan", async () => {
+  await assert.rejects(
+    assertCareStripePriceMatches({
+      stripe: { prices: { retrieve: async () => ({ active: true, currency: "sek", unit_amount: 25000, recurring: { interval: "month", interval_count: 1 } }) } },
+      priceId: "price_old",
+      plan: listCarePlans()[0],
+      billingInterval: "monthly",
+    }),
+    /does not match the published plan/,
+  );
 });
 
 test("BlueMind Care sandbox test prices are separate from real plan prices", () => {
