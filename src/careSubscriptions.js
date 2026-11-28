@@ -14,7 +14,7 @@ import { createOrderActivity, normalizeOrderNumber } from "./orders.js";
 import { getStripe } from "./stripePayments.js";
 import { ValidationError } from "./validation.js";
 
-const MANAGE_REASONS = new Set(["too_expensive", "no_longer_needed", "not_satisfied", "switching_providers", "other"]);
+const MANAGE_REASONS = new Set(["", "too_expensive", "no_longer_needed", "technical_issue", "not_satisfied", "other"]);
 const ACTIVE_STRIPE_STATUSES = new Set(["active", "trialing", "past_due", "incomplete"]);
 
 function cleanString(value, maxLength = 1000) {
@@ -394,8 +394,7 @@ export async function cancelCareSubscription({ env, db, body }) {
   const reason = cleanString(body?.reason, 80);
   const reasonText = cleanString(body?.reasonText, 1000);
   if (!subscriptionId) throw new ValidationError({ subscriptionId: "Subscription is required." });
-  if (!MANAGE_REASONS.has(reason)) throw new ValidationError({ reason: "Please choose a cancellation reason." });
-  if (reason === "other" && reasonText.length < 3) throw new ValidationError({ reasonText: "Please add a short cancellation note." });
+  if (!MANAGE_REASONS.has(reason)) throw new ValidationError({ reason: "Please choose a valid cancellation reason." });
   const subscription = ObjectId.isValid(subscriptionId)
     ? await db.collection("careSubscriptions").findOne({ _id: new ObjectId(subscriptionId), customerEmail: verification.email })
     : await db.collection("careSubscriptions").findOne({ $or: [{ _id: subscriptionId }, { stripeSubscriptionId: subscriptionId }], customerEmail: verification.email });
