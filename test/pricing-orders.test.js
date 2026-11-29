@@ -22,9 +22,9 @@ import {
 import { ValidationError } from "../src/validation.js";
 
 const expectedPrices = [
-  ["showcase-website", "Showcase Website", 499000, 249500, 124750],
-  ["business-website", "Business Website", 899000, 449500, 224750],
-  ["online-store", "Online Store", 1499000, 749500, 374750],
+  ["showcase-website", "Showcase Website", 700000, 350000, 175000],
+  ["business-website", "Business Website", 1500000, 750000, 375000],
+  ["online-store", "Online Store", 2500000, 1250000, 625000],
 ];
 
 test("website pricing catalog matches the agreed package prices", () => {
@@ -98,9 +98,9 @@ test("verified payment builds a paid order with a price snapshot and project det
 
   assert.equal(order.orderNumber, "#516");
   assert.equal(order.packageId, "business-website");
-  assert.equal(order.totalAmountOre, 899000);
-  assert.equal(order.amountPaidOre, 224750);
-  assert.equal(order.remainingBalanceOre, 674250);
+  assert.equal(order.totalAmountOre, 1500000);
+  assert.equal(order.amountPaidOre, 375000);
+  assert.equal(order.remainingBalanceOre, 1125000);
   assert.equal(order.paymentOption, "deposit_25");
   assert.equal(order.selectedPaymentMethod, "visa");
   assert.equal(order.stripePaymentMethodType, "card");
@@ -109,7 +109,7 @@ test("verified payment builds a paid order with a price snapshot and project det
   assert.equal(order.projectStatus, "Pending Review");
   assert.equal(order.reviewStatus, "pending_review");
   assert.equal(order.verifiedEmail, "customer@example.com");
-  assert.equal(order.priceSnapshot.packagePriceOre, 899000);
+  assert.equal(order.priceSnapshot.packagePriceOre, 1500000);
   assert.deepEqual(order.requestedFeatures, ["Contact Form", "Gallery"]);
   assert.equal(order.events[0].type, "deposit_received");
   assert.equal(order.careEligibility.eligible, true);

@@ -16,9 +16,9 @@ import {
 } from "../src/stripePayments.js";
 
 const expected = [
-  ["showcase-website", 499000, 249500, 124750],
-  ["business-website", 899000, 449500, 224750],
-  ["online-store", 1499000, 749500, 374750],
+  ["showcase-website", 700000, 350000, 175000],
+  ["business-website", 1500000, 750000, 375000],
+  ["online-store", 2500000, 1250000, 625000],
 ];
 
 test("public website packages use server-calculated Stripe Checkout amounts", () => {
@@ -135,7 +135,7 @@ test("checkout session params carry the selected method and exact server amount"
   });
 
   assert.deepEqual(params.payment_method_types, ["card"]);
-  assert.equal(params.line_items[0].price_data.unit_amount, 124750);
+  assert.equal(params.line_items[0].price_data.unit_amount, 175000);
   assert.equal(params.metadata.selectedPaymentMethod, "visa");
   assert.equal(params.metadata.stripePaymentMethodType, "card");
   assert.equal(params.payment_intent_data.metadata.selectedPaymentMethod, "visa");
