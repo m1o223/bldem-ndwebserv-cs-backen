@@ -4,6 +4,7 @@ import {
   calculatePaymentAmounts,
   formatSek,
   getWebsitePackage,
+  getWebsitePackagePricing,
   listActiveWebsitePackages,
 } from "../src/pricing.js";
 import {
@@ -44,6 +45,26 @@ test("website pricing catalog matches the agreed package prices", () => {
     assert.equal(calculatePaymentAmounts(packageId, "full").amountDueNowOre, totalAmountOre);
     assert.equal(calculatePaymentAmounts(packageId, "full").remainingBalanceOre, 0);
   }
+});
+
+test("launch offer has fixed dates and falls back to planned reference prices after expiry", () => {
+  const activeAt = new Date("2026-12-15T12:00:00+01:00");
+  const endedAt = new Date("2027-03-01T00:00:00+01:00");
+  const active = listActiveWebsitePackages({ at: activeAt });
+  const ended = listActiveWebsitePackages({ at: endedAt });
+  const activeShowcase = active.find(item => item.packageId === "showcase-website");
+  const endedShowcase = ended.find(item => item.packageId === "showcase-website");
+
+  assert.equal(activeShowcase.totalAmountOre, 700000);
+  assert.equal(activeShowcase.referenceAmountOre, 1000000);
+  assert.equal(activeShowcase.offerAmountOre, 700000);
+  assert.equal(activeShowcase.offerSavingsOre, 300000);
+  assert.equal(activeShowcase.offerActive, true);
+  assert.equal(activeShowcase.offerEndsAt, "2027-03-01T00:00:00+01:00");
+  assert.equal(endedShowcase.totalAmountOre, 1000000);
+  assert.equal(endedShowcase.offerActive, false);
+  assert.equal(getWebsitePackagePricing("online-store", endedAt).effectiveAmountOre, 3000000);
+  assert.equal(calculatePaymentAmounts("online-store", "full", endedAt).amountDueNowOre, 3000000);
 });
 
 test("test package is available only through the full-payment sandbox path", () => {

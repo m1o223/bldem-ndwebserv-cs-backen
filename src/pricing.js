@@ -6,6 +6,20 @@ export const PAYMENT_OPTIONS = {
   DEPOSIT_25: "deposit_25",
 };
 
+// This is a fixed, one-time launch campaign. The end is exclusive: the offer
+// is displayed through 28 February 2027 in the Europe/Stockholm timezone.
+// A later campaign must be configured explicitly rather than renewed here.
+export const WEBSITE_LAUNCH_OFFER = Object.freeze({
+  campaignId: "website-launch-offer-2026",
+  startsAt: "2026-11-29T00:00:00+01:00",
+  endsAt: "2027-03-01T00:00:00+01:00",
+  packages: Object.freeze({
+    "showcase-website": Object.freeze({ referenceAmountOre: 1000000, offerAmountOre: 700000 }),
+    "business-website": Object.freeze({ referenceAmountOre: 2000000, offerAmountOre: 1500000 }),
+    "online-store": Object.freeze({ referenceAmountOre: 3000000, offerAmountOre: 2500000 }),
+  }),
+});
+
 export const WEBSITE_PACKAGE_CATALOG = [
   {
     packageId: "showcase-website",
@@ -127,10 +141,41 @@ for (const item of WEBSITE_PACKAGE_CATALOG) {
   for (const alias of item.aliases || []) PACKAGE_BY_ID.set(alias, item);
 }
 
-export function listActiveWebsitePackages({ includeTestPackages = false } = {}) {
+function getLaunchOfferForPackage(packageId) {
+  return WEBSITE_LAUNCH_OFFER.packages[packageId] || null;
+}
+
+function isLaunchOfferActive(at = new Date()) {
+  const timestamp = at instanceof Date ? at.getTime() : new Date(at).getTime();
+  const startsAt = new Date(WEBSITE_LAUNCH_OFFER.startsAt).getTime();
+  const endsAt = new Date(WEBSITE_LAUNCH_OFFER.endsAt).getTime();
+  return Number.isFinite(timestamp) && timestamp >= startsAt && timestamp < endsAt;
+}
+
+export function getWebsitePackagePricing(packageId, at = new Date()) {
+  const offer = getLaunchOfferForPackage(packageId);
+  if (!offer) return null;
+  const offerActive = isLaunchOfferActive(at);
+  return {
+    referenceAmountOre: offer.referenceAmountOre,
+    offerAmountOre: offer.offerAmountOre,
+    savingsAmountOre: offer.referenceAmountOre - offer.offerAmountOre,
+    effectiveAmountOre: offerActive ? offer.offerAmountOre : offer.referenceAmountOre,
+    offerActive,
+    campaignId: WEBSITE_LAUNCH_OFFER.campaignId,
+    startsAt: WEBSITE_LAUNCH_OFFER.startsAt,
+    endsAt: WEBSITE_LAUNCH_OFFER.endsAt,
+  };
+}
+
+function getEffectivePackageAmountOre(item, at = new Date()) {
+  return getWebsitePackagePricing(item.packageId, at)?.effectiveAmountOre ?? item.totalAmountOre;
+}
+
+export function listActiveWebsitePackages({ includeTestPackages = false, at = new Date() } = {}) {
   return WEBSITE_PACKAGE_CATALOG
     .filter(item => item.active && (includeTestPackages || !item.testOnly))
-    .map(toPublicPackage);
+    .map(item => toPublicPackage(item, at));
 }
 
 export function getWebsitePackage(packageId) {
@@ -138,12 +183,20 @@ export function getWebsitePackage(packageId) {
   return PACKAGE_BY_ID.get(packageId.trim()) || null;
 }
 
-export function toPublicPackage(item) {
+export function toPublicPackage(item, at = new Date()) {
+  const pricing = getWebsitePackagePricing(item.packageId, at);
   return {
     packageId: item.packageId,
     name: item.name,
     description: item.description || "",
-    totalAmountOre: item.totalAmountOre,
+    totalAmountOre: pricing?.effectiveAmountOre ?? item.totalAmountOre,
+    referenceAmountOre: pricing?.referenceAmountOre ?? null,
+    offerAmountOre: pricing?.offerAmountOre ?? null,
+    offerSavingsOre: pricing?.savingsAmountOre ?? null,
+    offerActive: Boolean(pricing?.offerActive),
+    offerCampaignId: pricing?.campaignId || null,
+    offerStartsAt: pricing?.startsAt || null,
+    offerEndsAt: pricing?.endsAt || null,
     currency: item.currency,
     estimatedDelivery: item.estimatedDelivery,
     active: item.active,
@@ -174,14 +227,14 @@ function calculateDepositAmountOre(totalAmountOre, numerator, denominator) {
   return Math.floor((totalAmountOre * numerator) / denominator);
 }
 
-export function calculatePaymentAmounts(packageId, paymentOption) {
+export function calculatePaymentAmounts(packageId, paymentOption, at = new Date()) {
   const item = validateFixedPricePackage(packageId);
   const option = normalizePaymentOption(paymentOption);
   if (item.testOnly && option !== PAYMENT_OPTIONS.FULL) {
     throw new Error("Test package only supports full payment.");
   }
 
-  const totalAmountOre = item.totalAmountOre;
+  const totalAmountOre = getEffectivePackageAmountOre(item, at);
   const amountDueNowOre = option === PAYMENT_OPTIONS.FULL
     ? totalAmountOre
     : option === PAYMENT_OPTIONS.DEPOSIT_25
@@ -200,13 +253,18 @@ export function calculatePaymentAmounts(packageId, paymentOption) {
   };
 }
 
-export function createPriceSnapshot(packageId, paymentOption) {
+export function createPriceSnapshot(packageId, paymentOption, at = new Date()) {
   const item = validateFixedPricePackage(packageId);
-  const amounts = calculatePaymentAmounts(item.packageId, paymentOption);
+  const amounts = calculatePaymentAmounts(item.packageId, paymentOption, at);
+  const pricing = getWebsitePackagePricing(item.packageId, at);
   return {
     packageId: item.packageId,
     packageName: item.name,
-    packagePriceOre: item.totalAmountOre,
+    packagePriceOre: amounts.totalAmountOre,
+    referenceAmountOre: pricing?.referenceAmountOre ?? null,
+    offerAmountOre: pricing?.offerAmountOre ?? null,
+    offerActive: Boolean(pricing?.offerActive),
+    offerCampaignId: pricing?.campaignId || null,
     currency: item.currency,
     estimatedDelivery: item.estimatedDelivery,
     features: [...item.features],
