@@ -1,9 +1,9 @@
-import { randomUUID } from "node:crypto";
 import Stripe from "stripe";
 import { createOrderFromVerifiedPayment, serializeOrder, validateWebsiteOrderDraft } from "./orders.js";
 import { calculatePaymentAmounts, formatSek, normalizePaymentOption, PAYMENT_OPTIONS } from "./pricing.js";
 import { sendInitialOrderNotifications } from "./orderNotifications.js";
 import { verifyEmailToken } from "./emailVerification.js";
+import { checkoutAttemptKey, reserveCheckout } from "./checkoutAttempt.js";
 
 export const STRIPE_PRODUCT_IDS = {
   "bluemind-test-package": "prod_VP2p2OZHU1Eiui",
@@ -200,23 +200,23 @@ function usesDeprecatedPaymentMethodTypes(error) {
   return message.includes("payment_method_types") && (message.includes("unknown parameter") || message.includes("not allowed") || message.includes("deprecated"));
 }
 
-export async function createStripeHostedCheckout(stripe, params) {
+export async function createStripeHostedCheckout(stripe, params, options) {
   try {
-    return await stripe.checkout.sessions.create(params);
+    return await stripe.checkout.sessions.create(params, options);
   } catch (error) {
     if (!usesDeprecatedPaymentMethodTypes(error)) throw error;
     const { payment_method_types: paymentMethodTypes, ...rest } = params;
     return await stripe.checkout.sessions.create({
       ...rest,
       allowed_payment_method_types: paymentMethodTypes,
-    });
+    }, options);
   }
 }
 
 function getFrontendBaseUrl(env) {
   const configured = cleanString(env.FRONTEND_URL || env.PUBLIC_FRONTEND_URL, 300).replace(/\/$/, "");
   if (configured) return configured;
-  return "https://bluemind-web-service.vercel.app";
+  return "https://bluemindwebservice.com";
 }
 
 export async function createStripeCheckoutSession({ env, db, body }) {
@@ -229,7 +229,7 @@ export async function createStripeCheckoutSession({ env, db, body }) {
   });
   const stripeConfig = getStripeRuntimeConfig(env);
   const stripe = getStripe(env);
-  const pendingCheckoutId = randomUUID();
+  const pendingCheckoutId = checkoutAttemptKey("website", draft.verifiedEmail, emailVerification.checkoutAttemptId);
   const frontendBase = getFrontendBaseUrl(env);
   const now = new Date();
   const checkoutDoc = {
@@ -262,14 +262,14 @@ export async function createStripeCheckoutSession({ env, db, body }) {
     updatedAt: now,
   };
 
-  await db.collection("checkoutSessions").insertOne(checkoutDoc);
+  const reserved = await reserveCheckout(db.collection("checkoutSessions"), checkoutDoc, { draft, method: selectedPaymentMethod.id, mode: stripeConfig.mode });
 
-  const session = await createStripeHostedCheckout(stripe, buildCheckoutSessionParams({
+  const session = reserved.stripeUrl ? { id: reserved.stripeSessionId, url: reserved.stripeUrl, livemode: reserved.stripeLivemode } : await createStripeHostedCheckout(stripe, buildCheckoutSessionParams({
     draft,
     frontendBase,
     pendingCheckoutId,
     selectedPaymentMethod,
-  }));
+  }), { idempotencyKey: pendingCheckoutId });
 
   if (session.livemode !== stripeConfig.livemode) {
     throw Object.assign(new Error("Stripe Checkout mode mismatch. Payment session was not started."), { statusCode: 503 });

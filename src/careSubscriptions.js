@@ -11,7 +11,8 @@ import {
 import { verifyEmailToken } from "./emailVerification.js";
 import { sendCareSubscriptionEmails } from "./email.js";
 import { createOrderActivity, normalizeOrderNumber } from "./orders.js";
-import { getStripe } from "./stripePayments.js";
+import { getStripe, getStripeRuntimeConfig } from "./stripePayments.js";
+import { checkoutAttemptKey, reserveCheckout } from "./checkoutAttempt.js";
 import { ValidationError } from "./validation.js";
 
 const MANAGE_REASONS = new Set(["", "too_expensive", "no_longer_needed", "technical_issue", "not_satisfied", "other"]);
@@ -32,7 +33,7 @@ function dateFromStripeSeconds(value) {
 
 function getFrontendBaseUrl(env) {
   const configured = cleanString(env.FRONTEND_URL || env.PUBLIC_FRONTEND_URL, 300).replace(/\/$/, "");
-  return configured || "https://bluemind-web-service.vercel.app";
+  return configured || "https://bluemindwebservice.com";
 }
 
 function customerNameFromOrder(order) {
@@ -82,6 +83,8 @@ async function assertNoDuplicateActiveSubscription(db, draft) {
 
 export async function createCareStripeCheckoutSession({ env, db, body }) {
   const draft = buildCareCheckoutDraft(body);
+  const runtime = getStripeRuntimeConfig(env);
+  if (draft.testMode && runtime.livemode) throw Object.assign(new Error("Sandbox Care prices cannot be used for live payments."), { statusCode: 400 });
   const verification = await verifyEmailToken(db, {
     email: draft.customerEmail,
     checkoutAttemptId: body?.checkoutAttemptId,
@@ -91,7 +94,7 @@ export async function createCareStripeCheckoutSession({ env, db, body }) {
   await assertNoDuplicateActiveSubscription(db, draft);
 
   const stripe = getStripe(env);
-  const careCheckoutId = randomUUID();
+  const careCheckoutId = checkoutAttemptKey("care", draft.customerEmail, verification.checkoutAttemptId);
   const priceId = getCareStripePriceId(draft.plan.planId, draft.billingInterval, { testMode: draft.testMode });
   await assertCareStripePriceMatches({ stripe, priceId, plan: draft.plan, billingInterval: draft.billingInterval, testMode: draft.testMode });
   const frontendBase = getFrontendBaseUrl(env);
@@ -117,9 +120,9 @@ export async function createCareStripeCheckoutSession({ env, db, body }) {
     createdAt: now,
     updatedAt: now,
   };
-  await db.collection("careSubscriptionCheckouts").insertOne(doc);
+  const reserved = await reserveCheckout(db.collection("careSubscriptionCheckouts"), doc, { draft, mode: runtime.mode });
 
-  const session = await stripe.checkout.sessions.create({
+  const session = reserved.stripeUrl ? { id: reserved.stripeSessionId, url: reserved.stripeUrl, livemode: reserved.stripeLivemode } : await stripe.checkout.sessions.create({
     mode: "subscription",
     customer_email: draft.customerEmail,
     line_items: [{ price: priceId, quantity: 1 }],
@@ -144,11 +147,12 @@ export async function createCareStripeCheckoutSession({ env, db, body }) {
         testMode: draft.testMode ? "true" : "false",
       },
     },
-  });
+  }, { idempotencyKey: careCheckoutId });
+  if (session.livemode !== runtime.livemode) throw Object.assign(new Error("Stripe subscription checkout mode mismatch."), { statusCode: 503 });
 
   await db.collection("careSubscriptionCheckouts").updateOne(
     { _id: careCheckoutId },
-    { $set: { stripeSessionId: session.id, stripeUrl: session.url, updatedAt: new Date() } },
+    { $set: { stripeSessionId: session.id, stripeUrl: session.url, stripeLivemode: session.livemode, updatedAt: new Date() } },
   );
 
   return {
@@ -263,6 +267,10 @@ async function activateCareFromCheckout({ env, db, event, session }) {
     ? await db.collection("careSubscriptionCheckouts").findOne({ _id: careCheckoutId })
     : await db.collection("careSubscriptionCheckouts").findOne({ stripeSessionId: session.id });
   if (!checkout) return { action: "ignored", reason: "care_checkout_not_found" };
+  if (!carePaymentConfirmed(checkout, session)) {
+    await db.collection("careSubscriptionCheckouts").updateOne({ _id: checkout._id }, { $set: { status: "payment_unconfirmed", updatedAt: new Date() } });
+    return { action: "ignored", reason: "payment_unconfirmed" };
+  }
   if (!session.subscription) {
     await db.collection("careSubscriptionCheckouts").updateOne({ _id: checkout._id }, { $set: { status: "missing_subscription", updatedAt: new Date() } });
     return { action: "ignored", reason: "missing_subscription" };
@@ -271,6 +279,7 @@ async function activateCareFromCheckout({ env, db, event, session }) {
   const stripe = getStripe(env);
   const subscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription.id;
   const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+  if (subscription.status !== "active") return { action: "ignored", reason: "subscription_not_active" };
   const existing = await db.collection("careSubscriptions").findOne({ stripeSubscriptionId: subscription.id });
   const doc = buildSubscriptionDoc({ checkout, subscription, session, event, existing });
   await db.collection("careSubscriptions").updateOne(
@@ -298,6 +307,13 @@ async function activateCareFromCheckout({ env, db, event, session }) {
   return { action: existing ? "synced" : "created", subscriptionId: subscription.id };
 }
 
+export function carePaymentConfirmed(checkout, session) {
+  return session.payment_status === "paid"
+    && session.amount_total === checkout.amountOre
+    && String(session.currency).toLowerCase() === String(checkout.currency).toLowerCase()
+    && (typeof checkout.stripeLivemode !== "boolean" || checkout.stripeLivemode === session.livemode);
+}
+
 async function syncSubscription({ env, db, event, subscription }) {
   const existing = await db.collection("careSubscriptions").findOne({ stripeSubscriptionId: subscription.id });
   if (!existing) return { action: "ignored", reason: "subscription_not_found" };
@@ -317,6 +333,7 @@ async function syncSubscriptionById({ env, db, event, subscriptionId }) {
 export async function handleCareStripeWebhookEvent({ env, db, event }) {
   const isNew = await recordStripeCareEventOnce(db, event);
   if (!isNew) return { action: "duplicate_ignored", eventId: event.id };
+  try {
   switch (event.type) {
     case "checkout.session.completed":
     case "checkout.session.async_payment_succeeded":
@@ -329,6 +346,10 @@ export async function handleCareStripeWebhookEvent({ env, db, event }) {
       return await syncSubscriptionById({ env, db, event, subscriptionId: event.data.object?.subscription });
     default:
       return { action: "ignored", reason: "unhandled_care_event" };
+  }
+  } catch (error) {
+    await db.collection("paymentEvents").deleteOne({ provider: "stripe", eventId: event.id });
+    throw error;
   }
 }
 
